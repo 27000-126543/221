@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAppStore } from '../../store/useAppStore';
 import { 
   MapPin, 
@@ -17,8 +17,12 @@ import StatCard from '../../components/common/StatCard';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 
 const StationManagement: React.FC = () => {
-  const { stations, piles, getPilesByStation, workOrders } = useAppStore();
+  const { stations, piles, getPilesByStation, workOrders, generateDailyReport } = useAppStore();
   const [selectedStation, setSelectedStation] = useState<string | null>(null);
+
+  useEffect(() => {
+    generateDailyReport();
+  }, [generateDailyReport]);
 
   const selectedStationData = stations.find(s => s.id === selectedStation);
   const stationPiles = selectedStation ? getPilesByStation(selectedStation) : [];
@@ -52,13 +56,13 @@ const StationManagement: React.FC = () => {
           title="充电桩总数"
           value={piles.length}
           icon={Zap}
-          color="emerald"
+          color="green"
         />
         <StatCard
           title="运行中"
           value={piles.filter(p => p.status === 'charging' || p.status === 'available').length}
           icon={Activity}
-          color="teal"
+          color="purple"
         />
         <StatCard
           title="故障桩"

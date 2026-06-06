@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
   Wrench,
   Clock,
@@ -21,11 +21,15 @@ import {
 import StatusBadge from '../../components/common/StatusBadge';
 
 export default function WorkOrderManagement() {
-  const { currentUser, workOrders, updateWorkOrderStatus } = useAppStore();
+  const { currentUser, workOrders, updateWorkOrderStatus, generateDailyReport } = useAppStore();
   const [selectedWorkOrder, setSelectedWorkOrder] = useState<string | null>(null);
   const [reportText, setReportText] = useState('');
   const [partsReplaced, setPartsReplaced] = useState('');
   const [cost, setCost] = useState('');
+
+  useEffect(() => {
+    generateDailyReport();
+  }, [generateDailyReport]);
 
   const engineerWorkOrders = currentUser
     ? workOrders.filter(w => w.engineerId === currentUser.id || w.status === 'pending')

@@ -26,10 +26,14 @@ import StatCard from '../../components/common/StatCard';
 import StatusBadge from '../../components/common/StatusBadge';
 
 export default function UserDashboard() {
-  const { currentUser, stations, getSessionsByUser, getBookingsByUser } = useAppStore();
+  const { currentUser, stations, getSessionsByUser, getBookingsByUser, generateDailyReport } = useAppStore();
   const [nearbyStations, setNearbyStations] = useState(stations.slice(0, 3));
   const [activeSession, setActiveSession] = useState<ReturnType<typeof getSessionsByUser>[0] | null>(null);
   const [upcomingBooking, setUpcomingBooking] = useState<ReturnType<typeof getBookingsByUser>[0] | null>(null);
+
+  useEffect(() => {
+    generateDailyReport();
+  }, [generateDailyReport]);
 
   useEffect(() => {
     if (currentUser) {

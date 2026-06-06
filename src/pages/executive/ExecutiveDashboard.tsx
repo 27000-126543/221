@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import {
   BarChart,
   Bar,
@@ -26,20 +26,97 @@ import {
   AlertTriangle,
   Users,
   BarChart3,
+  Thermometer,
+  Smile,
+  Frown,
+  Meh,
+  Map,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import StatCard from '../../components/common/StatCard';
 
 const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6'];
 
+const getHeatColor = (value: number, type: 'utilization' | 'fault' | 'satisfaction') => {
+  if (type === 'utilization') {
+    if (value >= 80) return 'bg-emerald-500';
+    if (value >= 60) return 'bg-green-400';
+    if (value >= 40) return 'bg-yellow-400';
+    if (value >= 20) return 'bg-orange-400';
+    return 'bg-red-400';
+  }
+  if (type === 'fault') {
+    if (value <= 2) return 'bg-emerald-500';
+    if (value <= 5) return 'bg-green-400';
+    if (value <= 8) return 'bg-yellow-400';
+    if (value <= 12) return 'bg-orange-400';
+    return 'bg-red-500';
+  }
+  if (type === 'satisfaction') {
+    if (value >= 90) return 'bg-emerald-500';
+    if (value >= 80) return 'bg-green-400';
+    if (value >= 70) return 'bg-yellow-400';
+    if (value >= 60) return 'bg-orange-400';
+    return 'bg-red-400';
+  }
+  return 'bg-gray-300';
+};
+
+const getTextColor = (value: number, type: 'utilization' | 'fault' | 'satisfaction') => {
+  if (type === 'utilization') {
+    if (value >= 80) return 'text-emerald-500';
+    if (value >= 60) return 'text-green-400';
+    if (value >= 40) return 'text-yellow-400';
+    if (value >= 20) return 'text-orange-400';
+    return 'text-red-400';
+  }
+  if (type === 'fault') {
+    if (value <= 2) return 'text-emerald-500';
+    if (value <= 5) return 'text-green-400';
+    if (value <= 8) return 'text-yellow-400';
+    if (value <= 12) return 'text-orange-400';
+    return 'text-red-500';
+  }
+  if (type === 'satisfaction') {
+    if (value >= 90) return 'text-emerald-500';
+    if (value >= 80) return 'text-green-400';
+    if (value >= 70) return 'text-yellow-400';
+    if (value >= 60) return 'text-orange-400';
+    return 'text-red-400';
+  }
+  return 'text-gray-300';
+};
+
 export default function ExecutiveDashboard() {
-  const { stations, financeReports, dailyReport, updateStationPriceMultiplier, updateStationPriority } = useAppStore();
+  const { stations, financeReports, dailyReport, updateStationPriceMultiplier, updateStationPriority, generateDailyReport } = useAppStore();
   const [selectedDistrict, setSelectedDistrict] = useState<string | 'all'>('all');
   const [editingStation, setEditingStation] = useState<string | null>(null);
   const [priceMultiplier, setPriceMultiplier] = useState(1.0);
   const [priority, setPriority] = useState(1);
+  const [heatMapType, setHeatMapType] = useState<'utilization' | 'fault' | 'satisfaction'>('utilization');
+
+  useEffect(() => {
+    generateDailyReport();
+  }, [generateDailyReport]);
 
   const districts = [...new Set(stations.map(s => s.district))];
+
+  const districtHeatData = useMemo(() => {
+    return districts.map(d => {
+      const districtStations = stations.filter(s => s.district === d);
+      const avgUtilization = districtStations.reduce((sum, s) => sum + s.utilizationRate, 0) / districtStations.length;
+      const avgFaultRate = districtStations.reduce((sum, s) => sum + (s.faultRate || 0), 0) / districtStations.length;
+      const avgSatisfaction = districtStations.reduce((sum, s) => sum + (s.satisfaction || 85), 0) / districtStations.length;
+      
+      return {
+        name: d,
+        stations: districtStations.length,
+        utilization: Math.round(avgUtilization),
+        fault: Math.round(avgFaultRate * 10) / 10,
+        satisfaction: Math.round(avgSatisfaction),
+      };
+    });
+  }, [districts, stations]);
 
   const utilizationData = stations.map(s => ({
     name: s.name.length > 8 ? s.name.slice(0, 8) + '...' : s.name,
@@ -77,6 +154,27 @@ export default function ExecutiveDashboard() {
     updateStationPriceMultiplier(stationId, priceMultiplier);
     updateStationPriority(stationId, priority);
     setEditingStation(null);
+  };
+
+  const heatMapConfig = {
+    utilization: {
+      title: '区域利用率热力图',
+      unit: '%',
+      icon: Zap,
+      description: '颜色越深表示利用率越高',
+    },
+    fault: {
+      title: '区域故障率热力图',
+      unit: '%',
+      icon: AlertTriangle,
+      description: '颜色越深表示故障率越高',
+    },
+    satisfaction: {
+      title: '区域客户满意度热力图',
+      unit: '分',
+      icon: Smile,
+      description: '颜色越深表示满意度越高',
+    },
   };
 
   return (
@@ -141,6 +239,110 @@ export default function ExecutiveDashboard() {
           trend={22.1}
           trendLabel="较昨日"
         />
+      </div>
+
+      <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
+        <div className="flex items-center justify-between mb-6">
+          <div>
+            <div className="flex items-center gap-3">
+              <h3 className="text-lg font-semibold text-gray-900">区域热力图</h3>
+              <div className="flex bg-gray-100 rounded-lg p-1">
+                {[
+                  { key: 'utilization', label: '利用率', icon: Zap },
+                  { key: 'fault', label: '故障率', icon: AlertTriangle },
+                  { key: 'satisfaction', label: '满意度', icon: Smile },
+                ].map(item => (
+                  <button
+                    key={item.key}
+                    onClick={() => setHeatMapType(item.key as any)}
+                    className={`px-4 py-1.5 rounded-md text-sm font-medium transition-all flex items-center gap-1.5 ${
+                      heatMapType === item.key
+                        ? 'bg-white text-blue-600 shadow-sm'
+                        : 'text-gray-600 hover:text-gray-900'
+                    }`}
+                  >
+                    <item.icon className="w-4 h-4" />
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <p className="text-sm text-gray-500 mt-2">
+              {heatMapConfig[heatMapType].description}
+            </p>
+          </div>
+          <div className="flex items-center gap-4">
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-gray-500">低</span>
+              <div className="flex gap-0.5">
+                {['bg-green-100', 'bg-green-300', 'bg-yellow-400', 'bg-orange-400', 'bg-red-500'].map((c, i) => (
+                  <div key={i} className={`w-6 h-4 ${c} rounded-sm`} />
+                ))}
+              </div>
+              <span className="text-xs text-gray-500">高</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-5 gap-4">
+          {districtHeatData.map(district => (
+            <div
+              key={district.name}
+              className={`relative rounded-xl p-5 border-2 transition-all hover:shadow-lg cursor-pointer ${
+                heatMapType === 'utilization'
+                  ? district.utilization >= 70 ? 'border-emerald-500 bg-emerald-50' :
+                    district.utilization >= 50 ? 'border-green-400 bg-green-50' :
+                    district.utilization >= 30 ? 'border-yellow-400 bg-yellow-50' :
+                    'border-orange-400 bg-orange-50'
+                  : heatMapType === 'fault'
+                  ? district.fault <= 3 ? 'border-emerald-500 bg-emerald-50' :
+                    district.fault <= 6 ? 'border-green-400 bg-green-50' :
+                    district.fault <= 10 ? 'border-yellow-400 bg-yellow-50' :
+                    'border-red-500 bg-red-50'
+                  : district.satisfaction >= 90 ? 'border-emerald-500 bg-emerald-50' :
+                    district.satisfaction >= 80 ? 'border-green-400 bg-green-50' :
+                    district.satisfaction >= 70 ? 'border-yellow-400 bg-yellow-50' :
+                    'border-orange-400 bg-orange-50'
+              }`}
+            >
+              <div className="flex items-center justify-between mb-3">
+                <div className="flex items-center gap-2">
+                  <Map className="w-5 h-5 text-gray-600" />
+                  <span className="font-semibold text-gray-800">{district.name}</span>
+                </div>
+                <span className="text-xs text-gray-500">{district.stations}个站</span>
+              </div>
+              <div className="text-center py-3">
+                <div className={`text-4xl font-bold ${getTextColor(
+                  heatMapType === 'utilization' ? district.utilization :
+                  heatMapType === 'fault' ? district.fault : district.satisfaction,
+                  heatMapType
+                )}`}>
+                  {heatMapType === 'utilization' ? district.utilization :
+                   heatMapType === 'fault' ? district.fault : district.satisfaction}
+                  <span className="text-lg ml-1">{heatMapConfig[heatMapType].unit}</span>
+                </div>
+                <p className="text-sm text-gray-500 mt-2">
+                  {heatMapConfig[heatMapType].title.replace('区域', '').replace('热力图', '')}
+                </p>
+              </div>
+              <div className="grid grid-cols-3 gap-2 pt-3 border-t border-gray-200/50">
+                <div className="text-center">
+                  <p className="text-xs text-gray-500">利用率</p>
+                  <p className="text-sm font-medium text-blue-600">{district.utilization}%</p>
+                </div>
+                <div className="text-center">
+                  <p className="text-xs text-gray-500">故障率</p>
+                  <p className="text-sm font-medium text-orange-600">{district.fault}%</p>
+                </div>
+                <div className="text-center">
+                  <p className="text-xs text-gray-500">满意度</p>
+                  <p className="text-sm font-medium text-emerald-600">{district.satisfaction}分</p>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
       </div>
 
       <div className="grid grid-cols-3 gap-6">

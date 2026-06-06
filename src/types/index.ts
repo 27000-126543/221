@@ -53,6 +53,8 @@ export interface ChargingStation {
   utilizationRate: number;
   priceMultiplier: number;
   priority: number;
+  faultRate?: number;
+  satisfaction?: number;
 }
 
 export interface ChargingPile {
@@ -152,15 +154,19 @@ export interface MaintenanceReport {
 export interface Complaint {
   id: string;
   userId: string;
+  userName?: string;
   sessionId?: string;
+  stationName?: string;
+  pileNumber?: string;
   type: string;
   description: string;
-  screenshots: string[];
+  screenshots?: string[];
+  images?: string[];
   liability: ComplaintLiability;
   compensationPoints?: number;
   status: ComplaintStatus;
+  response?: string;
   createdAt: string;
-  userName?: string;
 }
 
 export interface Notification {
@@ -170,8 +176,9 @@ export interface Notification {
   title: string;
   content: string;
   relatedId?: string;
-  read: boolean;
-  hasAttachment: boolean;
+  relatedType?: string;
+  read?: boolean;
+  hasAttachment?: boolean;
   createdAt: string;
 }
 

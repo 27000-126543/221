@@ -1,5 +1,5 @@
 import { format, isWithinInterval, parseISO } from 'date-fns';
-import type { BatteryType, WorkOrderPriority, WorkOrderStatus, BookingStatus, ChargingStatus, ComplaintStatus, PileStatus, NotificationType } from '../types';
+import type { BatteryType, WorkOrderPriority, WorkOrderStatus, BookingStatus, ChargingStatus, ComplaintStatus, PileStatus, NotificationType, OrderStatus } from '../types';
 
 export const formatDateTime = (dateStr: string): string => {
   return format(parseISO(dateStr), 'yyyy-MM-dd HH:mm');
@@ -152,6 +152,24 @@ export const getComplaintStatusColor = (status: ComplaintStatus): string => {
     processing: 'bg-blue-100 text-blue-800',
     resolved: 'bg-green-100 text-green-800',
     rejected: 'bg-red-100 text-red-800',
+  };
+  return colors[status];
+};
+
+export const getOrderStatusName = (status: OrderStatus): string => {
+  const names: Record<OrderStatus, string> = {
+    unpaid: '待支付',
+    paid: '已支付',
+    refunded: '已退款',
+  };
+  return names[status];
+};
+
+export const getOrderStatusColor = (status: OrderStatus): string => {
+  const colors: Record<OrderStatus, string> = {
+    unpaid: 'bg-orange-100 text-orange-800',
+    paid: 'bg-green-100 text-green-800',
+    refunded: 'bg-gray-100 text-gray-800',
   };
   return colors[status];
 };

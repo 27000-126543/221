@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
   BarChart,
   Bar,
@@ -22,8 +22,12 @@ import { formatCurrency, formatDate } from '../../utils';
 import StatCard from '../../components/common/StatCard';
 
 export default function FinanceReports() {
-  const { financeReports } = useAppStore();
+  const { financeReports, generateDailyReport } = useAppStore();
   const [selectedMonth, setSelectedMonth] = useState('2024-05');
+
+  useEffect(() => {
+    generateDailyReport();
+  }, [generateDailyReport]);
 
   const totalRevenue = financeReports.reduce((sum, r) => sum + r.serviceRevenue, 0);
   const totalCost = financeReports.reduce((sum, r) => sum + r.electricityCost + r.maintenanceCost, 0);

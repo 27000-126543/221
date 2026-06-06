@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import {
   LineChart,
   Line,
@@ -27,10 +27,21 @@ import { formatDateTime, formatTime } from '../../utils';
 import type { ChargingData, ChargingSession } from '../../types';
 
 export default function ChargingMonitor() {
-  const { currentUser, getSessionsByUser, getChargingData } = useAppStore();
+  const { 
+    currentUser, 
+    getSessionsByUser, 
+    getChargingData, 
+    addChargingDataPoint, 
+    updateSessionStatus,
+    piles,
+    addNotification
+  } = useAppStore();
   const [activeSession, setActiveSession] = useState<ChargingSession | null>(null);
   const [chargingData, setChargingData] = useState<ChargingData[]>([]);
   const [isPaused, setIsPaused] = useState(false);
+  const [hasInterrupted, setHasInterrupted] = useState(false);
+  const intervalRef = useRef<NodeJS.Timeout | null>(null);
+  const dataCountRef = useRef(30);
 
   const fetchData = useCallback(() => {
     if (currentUser) {
@@ -40,27 +51,134 @@ export default function ChargingMonitor() {
         setActiveSession(active);
         const data = getChargingData(active.id);
         setChargingData(data);
+        dataCountRef.current = data.length;
       } else if (sessions.length > 0) {
-        setActiveSession(sessions[0]);
-        const data = getChargingData(sessions[0].id);
+        const latestSession = sessions[0];
+        setActiveSession(latestSession);
+        const data = getChargingData(latestSession.id);
         setChargingData(data);
       }
     }
   }, [currentUser, getSessionsByUser, getChargingData]);
 
+  const generateNewDataPoint = useCallback((session: ChargingSession, existingData: ChargingData[]) => {
+    const lastData = existingData[existingData.length - 1];
+    if (!lastData) return null;
+
+    const pile = piles.find(p => p.id === session.pileId);
+    const maxLoad = pile?.maxLoad || 120;
+    
+    const shouldSpike = Math.random() < 0.1;
+    const tempSpike = shouldSpike && Math.random() < 0.5;
+    const currentSpike = shouldSpike && !tempSpike;
+
+    let newTemp = lastData.temperature + (Math.random() * 2 - 0.8);
+    let newCurrent = lastData.current + (Math.random() * 10 - 4);
+    let newVoltage = lastData.voltage + (Math.random() * 4 - 2);
+    let newSoc = Math.min(100, lastData.soc + Math.random() * 0.8);
+
+    if (tempSpike) {
+      newTemp = 62 + Math.random() * 5;
+    }
+    if (currentSpike) {
+      newCurrent = maxLoad * 1.15 + Math.random() * 20;
+    }
+
+    newTemp = Math.max(25, Math.min(75, newTemp));
+    newCurrent = Math.max(50, Math.min(250, newCurrent));
+    newVoltage = Math.max(380, Math.min(430, newVoltage));
+
+    const newPower = (newCurrent * newVoltage) / 1000;
+
+    return {
+      sessionId: session.id,
+      timestamp: new Date().toISOString(),
+      current: newCurrent,
+      voltage: newVoltage,
+      temperature: newTemp,
+      power: newPower,
+      soc: newSoc,
+    };
+  }, [piles]);
+
+  const checkThresholdsAndHandle = useCallback((data: Omit<ChargingData, 'id'>, session: ChargingSession) => {
+    const pile = piles.find(p => p.id === session.pileId);
+    const maxLoad = pile?.maxLoad || 120;
+    
+    const tempThreshold = 60;
+    const currentThreshold = maxLoad * 1.1;
+    
+    const isTempOver = data.temperature > tempThreshold;
+    const isCurrentOver = data.current > currentThreshold;
+    
+    if ((isTempOver || isCurrentOver) && session.status === 'charging' && !hasInterrupted) {
+      setHasInterrupted(true);
+      
+      let alertMessage = '';
+      if (isTempOver && isCurrentOver) {
+        alertMessage = `温度 ${data.temperature.toFixed(1)}°C（阈值${tempThreshold}°C），电流 ${data.current.toFixed(0)}A（阈值${currentThreshold.toFixed(0)}A），已自动中断充电`;
+      } else if (isTempOver) {
+        alertMessage = `温度 ${data.temperature.toFixed(1)}°C（阈值${tempThreshold}°C），已自动中断充电`;
+      } else {
+        alertMessage = `电流 ${data.current.toFixed(0)}A（阈值${currentThreshold.toFixed(0)}A），已自动中断充电`;
+      }
+
+      updateSessionStatus(session.id, 'interrupted', {
+        endTime: new Date().toISOString(),
+        endSoc: Math.round(data.soc),
+        totalEnergy: session.totalEnergy || 0,
+      });
+
+      addNotification({
+        userId: session.userId,
+        type: 'alert',
+        title: '安全预警',
+        content: alertMessage,
+        relatedId: session.id,
+        hasAttachment: true,
+      });
+
+      return true;
+    }
+    return false;
+  }, [piles, hasInterrupted, updateSessionStatus, addNotification]);
+
   useEffect(() => {
     fetchData();
-    const interval = setInterval(() => {
-      if (!isPaused) {
-        fetchData();
+  }, [fetchData]);
+
+  useEffect(() => {
+    if (activeSession?.status !== 'charging' || isPaused || hasInterrupted) {
+      if (intervalRef.current) {
+        clearInterval(intervalRef.current);
+        intervalRef.current = null;
       }
-    }, 5000);
-    return () => clearInterval(interval);
-  }, [fetchData, isPaused]);
+      return;
+    }
+
+    intervalRef.current = setInterval(() => {
+      const newDataPoint = generateNewDataPoint(activeSession, chargingData);
+      if (newDataPoint) {
+        addChargingDataPoint(activeSession.id, newDataPoint);
+        setChargingData(prev => [...prev, { ...newDataPoint, id: `data-${activeSession.id}-${dataCountRef.current++}` }]);
+        
+        const wasInterrupted = checkThresholdsAndHandle(newDataPoint, activeSession);
+        if (wasInterrupted) {
+          setActiveSession(prev => prev ? { ...prev, status: 'interrupted' } : null);
+        }
+      }
+    }, 3000);
+
+    return () => {
+      if (intervalRef.current) {
+        clearInterval(intervalRef.current);
+      }
+    };
+  }, [activeSession, isPaused, hasInterrupted, chargingData, generateNewDataPoint, addChargingDataPoint, checkThresholdsAndHandle]);
 
   const latestData = chargingData[chargingData.length - 1];
 
-  const chartData = chargingData.map(d => ({
+  const chartData = chargingData.slice(-30).map(d => ({
     time: formatTime(d.timestamp),
     current: Math.round(d.current),
     voltage: Math.round(d.voltage),
@@ -69,10 +187,14 @@ export default function ChargingMonitor() {
     soc: Math.round(d.soc),
   }));
 
+  const pile = activeSession ? piles.find(p => p.id === activeSession.pileId) : null;
+  const maxLoad = pile?.maxLoad || 120;
+  const tempThreshold = 60;
+  const currentThreshold = maxLoad * 1.1;
+
   const isOverThreshold = latestData && (
-    latestData.temperature > 45 ||
-    latestData.current > 180 ||
-    latestData.voltage > 420
+    latestData.temperature > tempThreshold ||
+    latestData.current > currentThreshold
   );
 
   return (
@@ -83,33 +205,42 @@ export default function ChargingMonitor() {
           <p className="text-gray-500 mt-1">实时监测充电数据，确保充电安全</p>
         </div>
         <div className="flex items-center gap-3">
-          <button
-            onClick={() => setIsPaused(!isPaused)}
-            className={`px-4 py-2 rounded-lg font-medium flex items-center gap-2 transition-colors ${
-              isPaused
-                ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200'
-                : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-            }`}
-          >
-            {isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
-            {isPaused ? '继续' : '暂停'}
-          </button>
+          {activeSession?.status === 'charging' && (
+            <button
+              onClick={() => setIsPaused(!isPaused)}
+              className={`px-4 py-2 rounded-lg font-medium flex items-center gap-2 transition-colors ${
+                isPaused
+                  ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200'
+                  : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+              }`}
+            >
+              {isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+              {isPaused ? '继续监测' : '暂停监测'}
+            </button>
+          )}
         </div>
       </div>
 
-      {isOverThreshold && (
-        <div className="bg-red-50 border border-red-200 rounded-2xl p-4 flex items-center gap-4">
-          <div className="w-12 h-12 bg-red-500 rounded-xl flex items-center justify-center animate-pulse">
-            <AlertTriangle className="w-6 h-6 text-white" />
+      {isOverThreshold && activeSession?.status === 'interrupted' && (
+        <div className="bg-red-50 border border-red-200 rounded-2xl p-6 flex items-center gap-4">
+          <div className="w-14 h-14 bg-red-500 rounded-2xl flex items-center justify-center animate-pulse">
+            <AlertTriangle className="w-7 h-7 text-white" />
           </div>
-          <div>
-            <h3 className="font-semibold text-red-800">安全预警</h3>
-            <p className="text-sm text-red-600">
-              检测到充电参数异常！{latestData?.temperature > 45 && '温度过高，'}
-              {latestData?.current > 180 && '电流过大，'}
-              {latestData?.voltage > 420 && '电压异常，'}
-              已启动安全保护机制
+          <div className="flex-1">
+            <h3 className="font-bold text-red-800 text-lg">安全预警 - 充电已自动中断</h3>
+            <p className="text-red-600 mt-1">
+              {latestData?.temperature > tempThreshold && (
+                <span className="mr-4">🌡️ 温度过高: {latestData.temperature.toFixed(1)}°C（安全阈值: ≤{tempThreshold}°C）</span>
+              )}
+              {latestData?.current > currentThreshold && (
+                <span>⚡ 电流过大: {latestData.current.toFixed(0)}A（安全阈值: ≤{currentThreshold.toFixed(0)}A）</span>
+              )}
             </p>
+            <p className="text-sm text-red-500 mt-2">已通知运维工程师处理，请等待设备修复后再使用</p>
+          </div>
+          <div className="bg-white rounded-xl px-4 py-3 text-center">
+            <div className="text-2xl font-bold text-red-600">已中断</div>
+            <div className="text-xs text-gray-500">安全保护</div>
           </div>
         </div>
       )}
@@ -136,21 +267,37 @@ export default function ChargingMonitor() {
               </div>
             </div>
             <div className="flex items-center gap-3">
-              <div className={`w-3 h-3 rounded-full ${isOverThreshold ? 'bg-red-500 animate-pulse' : 'bg-emerald-500'}`} />
-              <span className={`font-medium ${isOverThreshold ? 'text-red-600' : 'text-emerald-600'}`}>
-                {isOverThreshold ? '异常' : '正常'}
+              <div className={`w-3 h-3 rounded-full ${
+                activeSession.status === 'interrupted' ? 'bg-red-500 animate-pulse' :
+                isOverThreshold ? 'bg-red-500 animate-pulse' :
+                activeSession.status === 'charging' ? 'bg-emerald-500 animate-pulse' : 'bg-gray-400'
+              }`} />
+              <span className={`font-medium ${
+                activeSession.status === 'interrupted' ? 'text-red-600' :
+                isOverThreshold ? 'text-red-600' :
+                activeSession.status === 'charging' ? 'text-emerald-600' : 'text-gray-600'
+              }`}>
+                {activeSession.status === 'interrupted' ? '已中断（安全保护）' :
+                 activeSession.status === 'charging' ? '充电中' :
+                 activeSession.status === 'completed' ? '已完成' : '异常'}
               </span>
             </div>
           </div>
 
           <div className="grid grid-cols-5 gap-4">
             <div className="p-4 bg-blue-50 rounded-xl text-center">
-              <div className="w-12 h-12 bg-blue-500 rounded-xl flex items-center justify-center mx-auto mb-3">
+              <div className={`w-12 h-12 rounded-xl flex items-center justify-center mx-auto mb-3 ${
+                latestData?.current > currentThreshold ? 'bg-red-500' : 'bg-blue-500'
+              }`}>
                 <Gauge className="w-6 h-6 text-white" />
               </div>
-              <p className="text-2xl font-bold text-gray-900">{latestData?.current.toFixed(0) || '--'}<span className="text-sm font-normal ml-1">A</span></p>
+              <p className={`text-2xl font-bold ${
+                latestData?.current > currentThreshold ? 'text-red-600' : 'text-gray-900'
+              }`}>{latestData?.current.toFixed(0) || '--'}<span className="text-sm font-normal ml-1">A</span></p>
               <p className="text-sm text-gray-500 mt-1">电流</p>
-              <p className="text-xs text-gray-400 mt-1">安全阈值: 0-180A</p>
+              <p className={`text-xs mt-1 ${
+                latestData?.current > currentThreshold ? 'text-red-500 font-medium' : 'text-gray-400'
+              }`}>安全阈值: 0-{currentThreshold.toFixed(0)}A</p>
             </div>
 
             <div className="p-4 bg-purple-50 rounded-xl text-center">
@@ -159,20 +306,24 @@ export default function ChargingMonitor() {
               </div>
               <p className="text-2xl font-bold text-gray-900">{latestData?.voltage.toFixed(0) || '--'}<span className="text-sm font-normal ml-1">V</span></p>
               <p className="text-sm text-gray-500 mt-1">电压</p>
-              <p className="text-xs text-gray-400 mt-1">安全阈值: 380-420V</p>
+              <p className="text-xs text-gray-400 mt-1">正常范围: 380-420V</p>
             </div>
 
             <div className="p-4 bg-orange-50 rounded-xl text-center">
               <div className={`w-12 h-12 rounded-xl flex items-center justify-center mx-auto mb-3 ${
-                latestData?.temperature && latestData.temperature > 45 ? 'bg-red-500' : 'bg-orange-500'
+                latestData?.temperature > tempThreshold ? 'bg-red-500' : 'bg-orange-500'
               }`}>
                 <Thermometer className="w-6 h-6 text-white" />
               </div>
-              <p className={`text-2xl font-bold ${latestData?.temperature && latestData.temperature > 45 ? 'text-red-600' : 'text-gray-900'}`}>
+              <p className={`text-2xl font-bold ${
+                latestData?.temperature > tempThreshold ? 'text-red-600' : 'text-gray-900'
+              }`}>
                 {latestData?.temperature.toFixed(1) || '--'}<span className="text-sm font-normal ml-1">°C</span>
               </p>
               <p className="text-sm text-gray-500 mt-1">温度</p>
-              <p className="text-xs text-gray-400 mt-1">安全阈值: ≤ 45°C</p>
+              <p className={`text-xs mt-1 ${
+                latestData?.temperature > tempThreshold ? 'text-red-500 font-medium' : 'text-gray-400'
+              }`}>安全阈值: ≤{tempThreshold}°C</p>
             </div>
 
             <div className="p-4 bg-emerald-50 rounded-xl text-center">
