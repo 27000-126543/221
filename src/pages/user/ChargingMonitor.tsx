@@ -20,7 +20,6 @@ import {
   MapPin,
   Play,
   Pause,
-  StopCircle,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { formatDateTime, formatTime } from '../../utils';
@@ -29,45 +28,41 @@ import type { ChargingData, ChargingSession } from '../../types';
 export default function ChargingMonitor() {
   const { 
     currentUser, 
-    getSessionsByUser, 
+    sessions, 
     getChargingData, 
     addChargingDataPoint, 
     updateSessionStatus,
     piles,
     addNotification
   } = useAppStore();
-  const [activeSession, setActiveSession] = useState<ChargingSession | null>(null);
+  
+  const userSessions = currentUser ? sessions.filter(s => s.userId === currentUser.id) : [];
+  const activeSession = userSessions.find(s => s.status === 'charging') || userSessions[0] || null;
+  
   const [chargingData, setChargingData] = useState<ChargingData[]>([]);
   const [isPaused, setIsPaused] = useState(false);
   const [hasInterrupted, setHasInterrupted] = useState(false);
   const intervalRef = useRef<NodeJS.Timeout | null>(null);
   const dataCountRef = useRef(30);
 
-  const fetchData = useCallback(() => {
-    if (currentUser) {
-      const sessions = getSessionsByUser(currentUser.id);
-      const active = sessions.find(s => s.status === 'charging');
-      if (active) {
-        setActiveSession(active);
-        const data = getChargingData(active.id);
-        setChargingData(data);
-        dataCountRef.current = data.length;
-      } else if (sessions.length > 0) {
-        const latestSession = sessions[0];
-        setActiveSession(latestSession);
-        const data = getChargingData(latestSession.id);
-        setChargingData(data);
-      }
+  const pile = activeSession ? piles.find(p => p.id === activeSession.pileId) : null;
+  const maxLoad = pile?.maxLoad || 120;
+  const tempThreshold = 60;
+  const currentThreshold = maxLoad * 1.1;
+
+  useEffect(() => {
+    if (activeSession) {
+      const data = getChargingData(activeSession.id);
+      setChargingData(data);
+      dataCountRef.current = data.length;
+      setHasInterrupted(activeSession.status === 'interrupted');
     }
-  }, [currentUser, getSessionsByUser, getChargingData]);
+  }, [activeSession?.id, getChargingData]);
 
   const generateNewDataPoint = useCallback((session: ChargingSession, existingData: ChargingData[]) => {
     const lastData = existingData[existingData.length - 1];
     if (!lastData) return null;
 
-    const pile = piles.find(p => p.id === session.pileId);
-    const maxLoad = pile?.maxLoad || 120;
-    
     const shouldSpike = Math.random() < 0.1;
     const tempSpike = shouldSpike && Math.random() < 0.5;
     const currentSpike = shouldSpike && !tempSpike;
@@ -99,15 +94,9 @@ export default function ChargingMonitor() {
       power: newPower,
       soc: newSoc,
     };
-  }, [piles]);
+  }, [maxLoad]);
 
   const checkThresholdsAndHandle = useCallback((data: Omit<ChargingData, 'id'>, session: ChargingSession) => {
-    const pile = piles.find(p => p.id === session.pileId);
-    const maxLoad = pile?.maxLoad || 120;
-    
-    const tempThreshold = 60;
-    const currentThreshold = maxLoad * 1.1;
-    
     const isTempOver = data.temperature > tempThreshold;
     const isCurrentOver = data.current > currentThreshold;
     
@@ -141,14 +130,10 @@ export default function ChargingMonitor() {
       return true;
     }
     return false;
-  }, [piles, hasInterrupted, updateSessionStatus, addNotification]);
+  }, [tempThreshold, currentThreshold, hasInterrupted, updateSessionStatus, addNotification]);
 
   useEffect(() => {
-    fetchData();
-  }, [fetchData]);
-
-  useEffect(() => {
-    if (activeSession?.status !== 'charging' || isPaused || hasInterrupted) {
+    if (!activeSession || activeSession.status !== 'charging' || isPaused || hasInterrupted) {
       if (intervalRef.current) {
         clearInterval(intervalRef.current);
         intervalRef.current = null;
@@ -164,7 +149,10 @@ export default function ChargingMonitor() {
         
         const wasInterrupted = checkThresholdsAndHandle(newDataPoint, activeSession);
         if (wasInterrupted) {
-          setActiveSession(prev => prev ? { ...prev, status: 'interrupted' } : null);
+          if (intervalRef.current) {
+            clearInterval(intervalRef.current);
+            intervalRef.current = null;
+          }
         }
       }
     }, 3000);
@@ -187,15 +175,26 @@ export default function ChargingMonitor() {
     soc: Math.round(d.soc),
   }));
 
-  const pile = activeSession ? piles.find(p => p.id === activeSession.pileId) : null;
-  const maxLoad = pile?.maxLoad || 120;
-  const tempThreshold = 60;
-  const currentThreshold = maxLoad * 1.1;
-
   const isOverThreshold = latestData && (
     latestData.temperature > tempThreshold ||
     latestData.current > currentThreshold
   );
+
+  if (!activeSession) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">充电监控</h1>
+          <p className="text-gray-500 mt-1">实时监测充电数据，确保充电安全</p>
+        </div>
+        <div className="bg-white rounded-2xl p-12 text-center border border-gray-100">
+          <Battery className="w-16 h-16 mx-auto mb-4 text-gray-300" />
+          <h3 className="text-lg font-semibold text-gray-700 mb-2">暂无进行中的充电</h3>
+          <p className="text-gray-500">开始充电后可在此查看实时监控数据</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -205,7 +204,7 @@ export default function ChargingMonitor() {
           <p className="text-gray-500 mt-1">实时监测充电数据，确保充电安全</p>
         </div>
         <div className="flex items-center gap-3">
-          {activeSession?.status === 'charging' && (
+          {activeSession.status === 'charging' && (
             <button
               onClick={() => setIsPaused(!isPaused)}
               className={`px-4 py-2 rounded-lg font-medium flex items-center gap-2 transition-colors ${
@@ -221,7 +220,7 @@ export default function ChargingMonitor() {
         </div>
       </div>
 
-      {isOverThreshold && activeSession?.status === 'interrupted' && (
+      {isOverThreshold && activeSession.status === 'interrupted' && (
         <div className="bg-red-50 border border-red-200 rounded-2xl p-6 flex items-center gap-4">
           <div className="w-14 h-14 bg-red-500 rounded-2xl flex items-center justify-center animate-pulse">
             <AlertTriangle className="w-7 h-7 text-white" />

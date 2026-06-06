@@ -5,7 +5,7 @@ import { AlertCircle, CheckCircle, Send, MessageSquare, Clock, Zap, Award, FileT
 import StatusBadge from '../../components/common/StatusBadge';
 
 const ComplaintFeedback: React.FC = () => {
-  const { currentUser, getComplaintsByUser, createComplaint, sessions, addNotification, updateUserPoints } = useAppStore();
+  const { currentUser, complaints, createComplaint, sessions } = useAppStore();
   const [showForm, setShowForm] = useState(false);
   const [selectedSessionId, setSelectedSessionId] = useState('');
   const [type, setType] = useState<'equipment' | 'service' | 'billing' | 'other'>('equipment');
@@ -14,7 +14,7 @@ const ComplaintFeedback: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [submitResult, setSubmitResult] = useState<{ success: boolean; message: string; points?: number } | null>(null);
 
-  const complaints = currentUser ? getComplaintsByUser(currentUser.id) : [];
+  const userComplaints = currentUser ? complaints.filter(c => c.userId === currentUser.id) : [];
   const userSessions = currentUser 
     ? sessions.filter(s => s.userId === currentUser.id && s.status !== 'charging')
     : [];
@@ -40,39 +40,13 @@ const ComplaintFeedback: React.FC = () => {
         images,
       });
 
-      if (isEquipmentIssue && complaint) {
-        const pointsToAdd = 500;
-        updateUserPoints(currentUser!.id, pointsToAdd);
-        
-        addNotification({
-          userId: currentUser!.id,
-          type: 'system',
-          title: '投诉赔付通知',
-          content: `您的投诉已判定为设备问题，赔付${pointsToAdd}积分已到账`,
-          relatedId: complaint.id,
-          relatedType: 'complaint',
-        });
-
-        setSubmitResult({
-          success: true,
-          message: `投诉提交成功！经系统判定为设备问题，已自动赔付${pointsToAdd}积分`,
-          points: pointsToAdd,
-        });
-      } else {
-      addNotification({
-          userId: currentUser!.id,
-          type: 'system',
-          title: '投诉受理通知',
-          content: '您的投诉已受理，我们将在24小时内处理并回复',
-          relatedId: complaint?.id,
-          relatedType: 'complaint',
-        });
-
-        setSubmitResult({
-          success: true,
-          message: '投诉提交成功！我们将在24小时内处理并回复',
-        });
-      }
+      setSubmitResult({
+        success: true,
+        message: isEquipmentIssue 
+          ? '投诉提交成功！系统检测到关联充电异常，将自动判定并赔付积分'
+          : '投诉提交成功！我们将在24小时内处理并回复',
+        points: isEquipmentIssue ? 500 : undefined,
+      });
 
       setSubmitting(false);
       setShowForm(false);
@@ -307,7 +281,7 @@ const ComplaintFeedback: React.FC = () => {
           <h2 className="text-lg font-semibold text-gray-900">投诉记录</h2>
         </div>
         <div className="divide-y divide-gray-100">
-          {complaints.map(complaint => {
+          {userComplaints.map(complaint => {
             const session = sessions.find(s => s.id === complaint.sessionId);
             const isAutoResolved = session?.status === 'interrupted';
             return (
@@ -371,7 +345,7 @@ const ComplaintFeedback: React.FC = () => {
               </div>
             );
           })}
-          {complaints.length === 0 && (
+          {userComplaints.length === 0 && (
             <div className="p-12 text-center text-gray-500">
               <MessageSquare className="w-12 h-12 mx-auto mb-3 text-gray-300" />
               暂无投诉记录

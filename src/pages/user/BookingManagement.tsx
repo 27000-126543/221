@@ -5,8 +5,8 @@ import { formatDateTime, getBookingStatusName, getBookingStatusColor } from '../
 import StatusBadge from '../../components/common/StatusBadge';
 
 export default function BookingManagement() {
-  const { currentUser, getBookingsByUser, stations, cancelBooking, createBooking } = useAppStore();
-  const [bookings, setBookings] = useState(currentUser ? getBookingsByUser(currentUser.id) : []);
+  const { currentUser, bookings, stations, cancelBooking, createBooking } = useAppStore();
+  const userBookings = currentUser ? bookings.filter(b => b.userId === currentUser.id) : [];
   const [showBookingModal, setShowBookingModal] = useState(false);
   const [selectedStation, setSelectedStation] = useState('');
   const [selectedDate, setSelectedStationDate] = useState('');
@@ -15,18 +15,9 @@ export default function BookingManagement() {
   const [bookingLoading, setBookingLoading] = useState(false);
   const [bookingResult, setBookingResult] = useState<{ success: boolean; message: string } | null>(null);
 
-  useEffect(() => {
-    if (currentUser) {
-      setBookings(getBookingsByUser(currentUser.id));
-    }
-  }, [currentUser, getBookingsByUser]);
-
   const handleCancelBooking = (bookingId: string) => {
     if (confirm('确定要取消该预约吗？')) {
       cancelBooking(bookingId);
-      if (currentUser) {
-        setBookings(getBookingsByUser(currentUser.id));
-      }
     }
   };
 
@@ -51,7 +42,6 @@ export default function BookingManagement() {
       });
 
       setBookingResult(result);
-      setBookings(getBookingsByUser(currentUser.id));
       setBookingLoading(false);
 
       if (result.success) {
@@ -91,7 +81,7 @@ export default function BookingManagement() {
             </div>
             <div>
               <div className="text-2xl font-bold text-gray-900">
-                {bookings.filter(b => b.status === 'confirmed').length}
+                {userBookings.filter(b => b.status === 'confirmed').length}
               </div>
               <div className="text-sm text-gray-500">已确认</div>
             </div>
@@ -104,7 +94,7 @@ export default function BookingManagement() {
             </div>
             <div>
               <div className="text-2xl font-bold text-gray-900">
-                {bookings.filter(b => b.status === 'queued').length}
+                {userBookings.filter(b => b.status === 'queued').length}
               </div>
               <div className="text-sm text-gray-500">候补中</div>
             </div>
@@ -117,7 +107,7 @@ export default function BookingManagement() {
             </div>
             <div>
               <div className="text-2xl font-bold text-gray-900">
-                {bookings.filter(b => b.status === 'completed').length}
+                {userBookings.filter(b => b.status === 'completed').length}
               </div>
               <div className="text-sm text-gray-500">已完成</div>
             </div>
@@ -130,7 +120,7 @@ export default function BookingManagement() {
             </div>
             <div>
               <div className="text-2xl font-bold text-gray-900">
-                {bookings.filter(b => b.status === 'cancelled').length}
+                {userBookings.filter(b => b.status === 'cancelled').length}
               </div>
               <div className="text-sm text-gray-500">已取消</div>
             </div>
@@ -140,7 +130,7 @@ export default function BookingManagement() {
 
       <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
         <div className="divide-y divide-gray-100">
-          {bookings.map(booking => (
+          {userBookings.map(booking => (
             <div key={booking.id} className="p-6 hover:bg-gray-50 transition-colors">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-4">
@@ -195,7 +185,7 @@ export default function BookingManagement() {
               </div>
             </div>
           ))}
-          {bookings.length === 0 && (
+          {userBookings.length === 0 && (
             <div className="p-12 text-center text-gray-500">
               <Calendar className="w-12 h-12 mx-auto mb-3 text-gray-300" />
               <p>暂无预约记录</p>
